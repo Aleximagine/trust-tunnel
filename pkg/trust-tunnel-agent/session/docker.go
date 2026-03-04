@@ -345,6 +345,120 @@ func attachSidecar(c *Config, apiClient client.CommonAPIClient) (*dockerSession,
 	}, nil
 }
 
+// attachPhysSidecar starts a sidecar container that shares the host's pid/network namespace,
+// providing container isolation (CPU/MEM cgroup limits) for physical host sessions.
+func attachPhysSidecar(c *Config, apiClient client.CommonAPIClient) (*dockerSession, error) {
+	ctx := context.Background()
+
+	// Pull the sidecar image if it's not already present.
+	image, err := sidecar.PullMissingImage(c.SidecarImage, c.ImageHubAuth, false, apiClient)
+	if err != nil {
+		return nil, err
+	}
+
+	if c.LoginName == "" {
+		return nil, fmt.Errorf("empty login name isn't allowed")
+	}
+
+	// Build the command to execute inside the sidecar container.
+	cmd := []string{"/superman.sh", "-u", c.LoginName}
+	if c.LoginGroup != "" {
+		cmd = append(cmd, "-g", c.LoginGroup)
+	}
+
+	var loginDir string
+	_, _, loginDir, err = sessionutil.GetUserInfo(c.LoginName, "/etc/passwd")
+	if err != nil {
+		return nil, fmt.Errorf("get user info error: %v", err)
+	}
+
+	if len(c.Cmd) > 0 {
+		c.Cmd[len(c.Cmd)-1] = "cd " + loginDir + ";" + c.Cmd[len(c.Cmd)-1]
+	}
+
+	cmd = append(cmd, c.Cmd...)
+
+	// Configure the container to run the command inside the sidecar.
+	contConfig := &container.Config{
+		AttachStderr: true,
+		AttachStdin:  true,
+		AttachStdout: true,
+		Cmd:          cmd,
+		Env:          []string{"RequestedIP=0.0.0.0", "HOME=/home/" + c.LoginName},
+		Entrypoint:   nil,
+		Image:        image,
+		OpenStdin:    c.Interactive,
+		StdinOnce:    c.Interactive,
+		Tty:          c.Tty,
+	}
+	logger.Infof("entering phys sidecar with command: %v", contConfig.Cmd)
+
+	// Validating the resource values.
+	if c.Cpus <= 0 {
+		c.Cpus = DefaultCPUs
+	}
+
+	if c.MemoryMB <= 0 {
+		c.MemoryMB = DefaultMemoryMB
+	}
+
+	// Configure the host to share host pid/network namespace.
+	hostConfig := &container.HostConfig{
+		AutoRemove:  false,
+		PidMode:     container.PidMode("host"),
+		NetworkMode: container.NetworkMode("host"),
+		Privileged:  true,
+		Resources: container.Resources{
+			CPUPeriod: 100000,
+			CPUQuota:  int64(c.Cpus * 100000),
+			Memory:    int64(c.MemoryMB) * 1024 * 1024,
+		},
+	}
+
+	// Configure the container networking.
+	netConfig := &network.NetworkingConfig{}
+	cname := ""
+
+	// Create the sidecar container.
+	createResp, err := apiClient.ContainerCreate(ctx, contConfig, hostConfig, netConfig, nil, cname)
+	if err != nil {
+		return nil, fmt.Errorf("create container exec error: %v", err)
+	}
+
+	attachOptions := container.AttachOptions{
+		Stream: true,
+		Stdin:  contConfig.AttachStdin,
+		Stdout: contConfig.AttachStdout,
+		Stderr: contConfig.AttachStderr,
+	}
+	// Attach to the sidecar container.
+	resp, err := apiClient.ContainerAttach(ctx, createResp.ID, attachOptions)
+	if err != nil {
+		return nil, fmt.Errorf("attach to container error: %v", err)
+	}
+
+	// Start the sidecar container.
+	if err = apiClient.ContainerStart(ctx, createResp.ID, container.StartOptions{}); err != nil {
+		return nil, fmt.Errorf("start container error: %v", err)
+	}
+
+	// Return a new Docker session for the sidecar container.
+	return &dockerSession{
+		ctx:        ctx,
+		client:     apiClient,
+		respID:     createResp.ID,
+		isExec:     false,
+		conn:       resp.Conn,
+		reader:     resp.Reader,
+		tty:        c.Tty,
+		stdoutCh:   make(chan io.Reader, 64),
+		stderrCh:   make(chan io.Reader, 64),
+		stdoutDone: make(chan struct{}, 1),
+		stderrDone: make(chan struct{}, 1),
+		sidecarID:  createResp.ID,
+	}, nil
+}
+
 // execContainer executes the given command inside the given container using the way of 'docker exec',
 // returns a new Docker session.
 func execContainer(c *Config, apiClient client.CommonAPIClient) (*dockerSession, error) {

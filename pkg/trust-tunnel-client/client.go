@@ -100,6 +100,10 @@ func (c *Client) start(networkConnection *net.Conn) (Session, error) {
 		header["Disable-Clean-Mode"] = []string{"1"}
 	}
 
+	if c.SidecarImage != "" {
+		header["Sidecar-Image"] = []string{c.SidecarImage}
+	}
+
 	if c.Type == TargetPhys {
 		header["Target-Type"] = []string{"physical"}
 	} else {

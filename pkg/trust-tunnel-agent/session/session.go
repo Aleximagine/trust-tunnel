@@ -132,14 +132,26 @@ type ContainerConfig struct {
 // returns a physical session or a container session.
 func EstablishSession(config *Config, apiClient dockerClient.CommonAPIClient, containerdClient *containerd.Client, containerRuntime ContainerRuntime) (Session, error) {
 	if config.TargetType == client.TargetPhys {
-		return establishPhysSession(config)
+		return establishPhysSession(config, apiClient)
 	}
 
 	return establishContainerSession(config, apiClient, containerdClient, containerRuntime)
 }
 
 // establishPhysSession establishes a physical session and returns the session and an error if any.
-func establishPhysSession(config *Config) (Session, error) {
+func establishPhysSession(config *Config, apiClient dockerClient.CommonAPIClient) (Session, error) {
+	// Client specified a sidecar image → use sidecar mode.
+	if config.SidecarImage != "" && !config.DisableCleanMode {
+		s, err := attachPhysSidecar(config, apiClient)
+		if err != nil {
+			return nil, err
+		}
+
+		go s.handleStreamOutput(true)
+
+		return s, nil
+	}
+
 	if config.PhysTunnel == "nsenter" && !config.DisableCleanMode {
 		return establishNsenterSession(config)
 	}

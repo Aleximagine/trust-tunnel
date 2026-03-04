@@ -120,6 +120,10 @@ type Client struct {
 	// Disable clean mode means remote cmd will be executed via "docker exec" for container,
 	// and "ssh" for physical host.
 	DisableCleanMode bool
+
+	// SidecarImage specifies the sidecar container image.
+	// When non-empty, the agent will use sidecar mode for the session.
+	SidecarImage string
 }
 
 // Session represents a bidirectional RPC session for interacting with the target host.

@@ -43,6 +43,7 @@ type Info struct {
 	Cpus             float64           `json:"cpus"`
 	MemoryMB         int               `json:"memory_mb"`
 	DisableCleanMode bool              `json:"disable_clean_mode"`
+	SidecarImage     string            `json:"sidecar_image"`
 }
 
 // String returns the JSON representation of the request information.
@@ -184,6 +185,11 @@ func GetRequestInfo(r *http.Request) (*Info, error) {
 	tmp = r.Header["Disable-Clean-Mode"]
 	if len(tmp) > 0 && tmp[0] == "1" {
 		info.DisableCleanMode = true
+	}
+
+	tmp = r.Header["Sidecar-Image"]
+	if len(tmp) > 0 {
+		info.SidecarImage = tmp[0]
 	}
 
 	return &info, nil

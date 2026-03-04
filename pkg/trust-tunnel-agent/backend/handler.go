@@ -106,7 +106,7 @@ func NewHandler(c *Config) (*Handler, error) {
 	h.authHandler = authHandler
 
 	// Pull the sidecar image during booting.
-	err := sidecar.Init(c.ContainerConfig.Endpoint, c.SidecarConfig.Image, c.SidecarConfig.ImageHubAuth, h.dockerClient)
+	err = sidecar.Init(c.ContainerConfig.Endpoint, c.SidecarConfig.Image, c.SidecarConfig.ImageHubAuth, h.dockerClient)
 	if err != nil {
 		logger.Errorf("init sidecar with image %s error: %v, ignore it", c.SidecarConfig.Image, err)
 	}
@@ -170,7 +170,7 @@ func (handler *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		Tty:              requestInfo.Tty,
 		Interactive:      requestInfo.Interactive,
 		PhysTunnel:       handler.config.SessionConfig.PhysTunnel,
-		SidecarImage:     handler.config.SidecarConfig.Image,
+		SidecarImage:     firstNonEmpty(requestInfo.SidecarImage, handler.config.SidecarConfig.Image),
 		ImageHubAuth:     handler.config.SidecarConfig.ImageHubAuth,
 		Cpus:             requestInfo.Cpus,
 		MemoryMB:         requestInfo.MemoryMB,
@@ -362,4 +362,14 @@ func truncWebsocketErrMsg(errMsg string) string {
 	}
 
 	return errMsg
+}
+
+// firstNonEmpty returns the first non-empty string from the given arguments.
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
