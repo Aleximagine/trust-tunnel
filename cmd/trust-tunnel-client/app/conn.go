@@ -61,6 +61,7 @@ func createClient(opt *Option) (*client.Client, error) {
 		Cpus:             opt.Cpus,
 		MemoryMB:         opt.MemoryMB,
 		DisableCleanMode: opt.DisableCleanMode,
+		SidecarImage:     opt.SidecarImage,
 	}
 
 	return &cli, nil

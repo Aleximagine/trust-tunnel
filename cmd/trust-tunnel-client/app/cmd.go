@@ -53,6 +53,7 @@ type Option struct {
 	Cpus             float64
 	MemoryMB         int
 	DisableCleanMode bool
+	SidecarImage     string
 }
 
 // NewCommand creates a new cobra command for the trust-tunnel-client.
@@ -126,4 +127,5 @@ func setupCmdFlags(cmd *cobra.Command, options *Option) {
 	flags.Float64VarP(&options.Cpus, "cpus", "c", 1.0, "Amount of CPU resources for command execution (e.g., 0.5, 2.0)")
 	flags.IntVarP(&options.MemoryMB, "memory", "m", 512, "Amount of memory (MB) for command execution")
 	flags.BoolVarP(&options.DisableCleanMode, "disable-clean-mode", "d", false, "Disabling clean mode prevents the use of sidecars and nsenter")
+	flags.StringVarP(&options.SidecarImage, "sidecar-image", "", "", "Sidecar container image to use for physical host sessions")
 }
