@@ -15,7 +15,9 @@
 package backend
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -24,6 +26,7 @@ import (
 	"trust-tunnel/pkg/common/sessionutil"
 	"trust-tunnel/pkg/trust-tunnel-agent/auth"
 	"trust-tunnel/pkg/trust-tunnel-agent/backend/request"
+	"trust-tunnel/pkg/trust-tunnel-agent/batch"
 	"trust-tunnel/pkg/trust-tunnel-agent/sidecar"
 
 	_ "trust-tunnel/pkg/trust-tunnel-agent/auth/example"
@@ -176,6 +179,14 @@ func (handler *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		MemoryMB:         requestInfo.MemoryMB,
 		DisableCleanMode: requestInfo.DisableCleanMode,
 		RootfsPrefix:     handler.config.ContainerConfig.RootfsPrefix,
+		BatchMode:        requestInfo.BatchMode,
+	}
+
+	// In batch mode, override session config for persistent bash session.
+	if requestInfo.BatchMode {
+		sessConf.Interactive = true
+		sessConf.Tty = false
+		sessConf.Cmd = []string{"bash"}
 	}
 
 	var (
@@ -232,6 +243,21 @@ func (handler *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 
 		requestLogger.Infoln("new session established")
+	}
+
+	// In batch mode, handle the session differently.
+	if requestInfo.BatchMode {
+		handler.handleBatchSession(conn, sess, requestLogger)
+		// Always clean up batch sessions immediately (no stale session reuse).
+		handler.lock.Lock()
+		releaseErr := handler.releaseSession(sessID, sess)
+		if releaseErr == nil && isSidecarSession {
+			handler.currentSidecarNum--
+		}
+		handler.lock.Unlock()
+		requestLogger.Infoln("batch session completed")
+
+		return
 	}
 
 	// Create a new connection for the session.
@@ -362,6 +388,89 @@ func truncWebsocketErrMsg(errMsg string) string {
 	}
 
 	return errMsg
+}
+
+// handleBatchSession handles a batch command execution session.
+// It reads a BatchSpec from the WebSocket, executes commands sequentially,
+// and sends the BatchResult back.
+func (handler *Handler) handleBatchSession(conn *websocket.Conn, sess agentSession.Session, requestLogger *logrus.Entry) {
+	// Read the first BinaryMessage as BatchSpec.
+	msgType, msgData, err := conn.ReadMessage()
+	if err != nil {
+		requestLogger.Errorf("batch: read spec error: %v", err)
+		return
+	}
+	if msgType != websocket.BinaryMessage {
+		requestLogger.Errorf("batch: expected BinaryMessage, got %d", msgType)
+		return
+	}
+
+	var spec batch.BatchSpec
+	if err := json.Unmarshal(msgData, &spec); err != nil {
+		requestLogger.Errorf("batch: unmarshal spec error: %v", err)
+		result := &batch.BatchResult{Error: fmt.Sprintf("invalid batch spec: %v", err)}
+		data, _ := json.Marshal(result)
+		conn.WriteMessage(websocket.TextMessage, data)
+		return
+	}
+
+	requestLogger.Infof("batch: executing %d commands, stop_on_error=%v", len(spec.Commands), spec.StopOnError)
+
+	// Get stdin from session.
+	stdin, err := sess.NextStdin()
+	if err != nil {
+		requestLogger.Errorf("batch: get stdin error: %v", err)
+		return
+	}
+
+	// Bridge session stdout/stderr channels to batch executor channels.
+	stdoutCh := make(chan io.Reader, 64)
+	stderrCh := make(chan io.Reader, 64)
+
+	go func() {
+		defer close(stdoutCh)
+		defer sess.StdoutDone()
+		for {
+			r, err := sess.NextStdout()
+			if err != nil {
+				return
+			}
+			stdoutCh <- r
+		}
+	}()
+	go func() {
+		defer close(stderrCh)
+		defer sess.StderrDone()
+		for {
+			r, err := sess.NextStderr()
+			if err != nil {
+				return
+			}
+			stderrCh <- r
+		}
+	}()
+
+	// Create and run the batch executor.
+	executor, err := batch.NewBatchExecutor(stdin, stdoutCh, stderrCh)
+	if err != nil {
+		requestLogger.Errorf("batch: create executor error: %v", err)
+		return
+	}
+
+	result := executor.Execute(&spec)
+
+	requestLogger.Infof("batch: completed, success=%v, results=%d", result.Success, len(result.Results))
+
+	// Send result back as TextMessage.
+	data, err := json.Marshal(result)
+	if err != nil {
+		requestLogger.Errorf("batch: marshal result error: %v", err)
+		return
+	}
+	conn.WriteMessage(websocket.TextMessage, data)
+
+	// Close stdin to terminate bash.
+	stdin.Close()
 }
 
 // firstNonEmpty returns the first non-empty string from the given arguments.

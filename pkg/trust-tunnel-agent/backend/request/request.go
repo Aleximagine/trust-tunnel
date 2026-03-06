@@ -44,6 +44,7 @@ type Info struct {
 	MemoryMB         int               `json:"memory_mb"`
 	DisableCleanMode bool              `json:"disable_clean_mode"`
 	SidecarImage     string            `json:"sidecar_image"`
+	BatchMode        bool              `json:"batch_mode"`
 }
 
 // String returns the JSON representation of the request information.
@@ -190,6 +191,11 @@ func GetRequestInfo(r *http.Request) (*Info, error) {
 	tmp = r.Header["Sidecar-Image"]
 	if len(tmp) > 0 {
 		info.SidecarImage = tmp[0]
+	}
+
+	tmp = r.Header["Batch-Mode"]
+	if len(tmp) > 0 && tmp[0] == "1" {
+		info.BatchMode = true
 	}
 
 	return &info, nil

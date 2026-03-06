@@ -124,6 +124,9 @@ type Client struct {
 	// SidecarImage specifies the sidecar container image.
 	// When non-empty, the agent will use sidecar mode for the session.
 	SidecarImage string
+
+	// BatchMode indicates this session is for batch command execution.
+	BatchMode bool
 }
 
 // Session represents a bidirectional RPC session for interacting with the target host.

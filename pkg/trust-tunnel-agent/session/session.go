@@ -77,6 +77,9 @@ type Config struct {
 	// ContainerNamespace specifies the namespace of the container.
 	// It is used in containerd session when get container info.
 	ContainerNamespace string
+
+	// BatchMode indicates this session is for batch command execution.
+	BatchMode bool
 }
 
 type Session interface {

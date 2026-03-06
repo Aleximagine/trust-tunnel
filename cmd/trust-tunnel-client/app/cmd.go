@@ -54,6 +54,9 @@ type Option struct {
 	MemoryMB         int
 	DisableCleanMode bool
 	SidecarImage     string
+	BatchFile        string
+	StopOnError      bool
+	TimeoutSecs      int
 }
 
 // NewCommand creates a new cobra command for the trust-tunnel-client.
@@ -62,8 +65,22 @@ func NewCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "trust-tunnel-client [OPTIONS] COMMAND [ARG...]",
 		Short: "Run a command in a remote running container or physical host",
-		Args:  cobra.MinimumNArgs(1),
+		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if options.BatchFile != "" {
+				exitCode, err := runBatchClient(options)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "%v\n", err)
+					os.Exit(-1)
+				}
+				os.Exit(exitCode)
+
+				return nil
+			}
+
+			if len(args) == 0 {
+				return fmt.Errorf("requires at least 1 arg(s), only received 0")
+			}
 			options.Cmd = args
 			exitCode, err := runClient(options)
 			if err != nil {
@@ -128,4 +145,7 @@ func setupCmdFlags(cmd *cobra.Command, options *Option) {
 	flags.IntVarP(&options.MemoryMB, "memory", "m", 512, "Amount of memory (MB) for command execution")
 	flags.BoolVarP(&options.DisableCleanMode, "disable-clean-mode", "d", false, "Disabling clean mode prevents the use of sidecars and nsenter")
 	flags.StringVarP(&options.SidecarImage, "sidecar-image", "", "", "Sidecar container image to use for physical host sessions")
+	flags.StringVarP(&options.BatchFile, "batch", "b", "", "Path to batch command JSON file (use '-' for stdin)")
+	flags.BoolVarP(&options.StopOnError, "stop-on-error", "", true, "Stop batch execution on first error")
+	flags.IntVarP(&options.TimeoutSecs, "timeout", "", 300, "Batch execution timeout in seconds (default 300)")
 }

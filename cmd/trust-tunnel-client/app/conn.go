@@ -15,7 +15,9 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/gorilla/websocket"
@@ -210,4 +212,81 @@ func processRemoteErr(errs chan error, session client.Session) {
 			written += m
 		}
 	}
+}
+
+// batchSpec defines the batch command specification for the client side.
+type batchSpec struct {
+	Commands    []string `json:"commands"`
+	StopOnError bool     `json:"stop_on_error"`
+	TimeoutSecs int      `json:"timeout_secs,omitempty"`
+}
+
+// runBatchClient reads the batch spec, sends it to the agent, and prints the result.
+func runBatchClient(opt *Option) (int, error) {
+	// Read batch JSON from file or stdin.
+	var data []byte
+	var err error
+
+	if opt.BatchFile == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(opt.BatchFile)
+	}
+	if err != nil {
+		return -1, fmt.Errorf("read batch file: %v", err)
+	}
+
+	// Parse to validate, then override stop_on_error from flag.
+	var spec batchSpec
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return -1, fmt.Errorf("parse batch JSON: %v", err)
+	}
+	spec.StopOnError = opt.StopOnError
+	spec.TimeoutSecs = opt.TimeoutSecs
+
+	// Re-marshal with the overridden stop_on_error.
+	specData, err := json.Marshal(spec)
+	if err != nil {
+		return -1, fmt.Errorf("marshal batch spec: %v", err)
+	}
+
+	// Create client in batch mode.
+	cli, err := createClient(opt)
+	if err != nil {
+		return -1, err
+	}
+	cli.BatchMode = true
+	cli.Interactive = true
+	cli.Tty = false
+	cli.Command = []string{"bash"}
+
+	session, err := cli.Start(nil)
+	if err != nil {
+		return -1, err
+	}
+
+	// Send BatchSpec as the first message.
+	_, err = session.Write(specData)
+	if err != nil {
+		return -1, fmt.Errorf("send batch spec: %v", err)
+	}
+
+	// Read the BatchResult from stderr (TextMessage maps to stderr in agentConn).
+	buf := make([]byte, 10*1024*1024) // 10MB max
+	n, err := session.ReadStderr(buf)
+	if err != nil {
+		if closeErr, ok := err.(*websocket.CloseError); ok && closeErr.Code == websocket.CloseNormalClosure {
+			// Normal close after result - ignore
+		} else {
+			return -1, fmt.Errorf("read batch result: %v", err)
+		}
+	}
+
+	if n > 0 {
+		// Write the JSON result to stdout.
+		os.Stdout.Write(buf[:n])
+		os.Stdout.Write([]byte("\n"))
+	}
+
+	return 0, nil
 }

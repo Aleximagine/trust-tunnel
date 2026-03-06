@@ -104,6 +104,10 @@ func (c *Client) start(networkConnection *net.Conn) (Session, error) {
 		header["Sidecar-Image"] = []string{c.SidecarImage}
 	}
 
+	if c.BatchMode {
+		header["Batch-Mode"] = []string{"1"}
+	}
+
 	if c.Type == TargetPhys {
 		header["Target-Type"] = []string{"physical"}
 	} else {
